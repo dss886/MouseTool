@@ -20,7 +20,8 @@ MouseTool 运行在 macOS 菜单栏中，帮助外接鼠标用户用更少的动
 
 - 按住鼠标右键水平拖动，快速切换 Mission Control Space。
 - 可选开启鼠标垂直滚动反转，不影响触控板自然滚动。
-- 支持辅助功能权限状态检测、事件监听重启、开机自动启动。
+- 可选开启自动防锁屏，空闲达到 210 秒时轻移鼠标 1 像素并移回原位。
+- 支持辅助功能权限状态检测、应用重启、开机自动启动。
 - 不显示 Dock 图标，不打扰当前工作流。
 
 ## 功能亮点
@@ -29,7 +30,8 @@ MouseTool 运行在 macOS 菜单栏中，帮助外接鼠标用户用更少的动
 | --- | --- |
 | 右键快捷手势 | 按住右键向左或向右拖动，触发 Space 切换。 |
 | 鼠标滚动反转 | 可单独开启垂直滚动反转，主要面向外接鼠标滚轮。 |
-| 菜单栏控制 | 一键启停手势、重启事件监听、打开辅助功能设置、配置开机启动。 |
+| 自动防锁屏 | 默认关闭，开启后在键盘和鼠标空闲达到 210 秒时轻移鼠标并立即还原位置，开关状态会保存。 |
+| 菜单栏控制 | 一键启停手势、滚动反转和自动防锁屏，重启应用、打开辅助功能设置、配置开机启动。 |
 | 轻量实现 | 原生 Swift + AppKit，无第三方依赖。 |
 
 ## 系统要求
@@ -113,6 +115,10 @@ sequenceDiagram
 
 滚动反转功能同时监听触控手势与滚轮事件：当事件更像来自外接鼠标时，反转垂直滚动 delta；当事件更像来自触控板时，保持原样。
 
+自动防锁屏每秒检查系统整体输入空闲时间；达到 210 秒时，发送两次鼠标移动事件，让鼠标在当前屏幕内移动 1 像素并立即移回原位。如果持续没有操作，两次自动移动至少间隔 210 秒。此功能需要辅助功能权限，可从“启用垂直滚动反转”下方的“启用自动防锁屏”单独开关。
+
+菜单中的“重启 MouseTool”位于“退出 MouseTool”之前，会保存开关状态并启动当前应用的新实例，启动成功后退出旧实例。如果启动失败，当前应用会继续运行并显示错误提示。
+
 ## 开发
 
 本项目是一个原生 macOS AppKit 应用，入口在 `main.swift`，主要逻辑集中在几个控制器中：
@@ -120,6 +126,7 @@ sequenceDiagram
 - `AppDelegate.swift`：应用生命周期、菜单栏图标、菜单项、开机启动。
 - `MouseGestureController.swift`：右键拖动手势识别与右键事件回放。
 - `MouseScrollReverserController.swift`：鼠标滚动垂直反转与触控板识别。
+- `AutoLockPreventionController.swift`：检测系统空闲时间并轻移、还原鼠标位置。
 - `SpaceSwitcher.swift`：读取系统 Space 切换快捷键配置并发送快捷键。
 - `AccessibilityPermission.swift`：辅助功能权限检测、请求与设置跳转。
 
@@ -205,6 +212,7 @@ xcodebuild -project MouseTool.xcodeproj -scheme MouseTool -configuration Release
 │   ├── AccessibilityPermission.swift
 │   ├── MouseGestureController.swift
 │   ├── MouseScrollReverserController.swift
+│   ├── AutoLockPreventionController.swift
 │   ├── SpaceSwitcher.swift
 │   ├── main.swift
 │   ├── Info.plist
