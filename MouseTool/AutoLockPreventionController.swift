@@ -1,7 +1,10 @@
 import AppKit
 import CoreGraphics
 
-final class AutoLockPreventionController {
+final class AutoLockPreventionController: NSObject {
+    private static let screenLockedNotification = Notification.Name("com.apple.screenIsLocked")
+    private static let screenUnlockedNotification = Notification.Name("com.apple.screenIsUnlocked")
+
     var isEnabled = false
 
     var isRunning: Bool { timer != nil }
@@ -9,10 +12,31 @@ final class AutoLockPreventionController {
     private let idleThreshold: TimeInterval = 210
     private let anyInputEventType = CGEventType(rawValue: UInt32.max)!
     private var timer: Timer?
-    private var lastMovementTime: TimeInterval?
+    private var isScreenLocked = false
+    private var nextMovementTime: TimeInterval = 0
+
+    override init() {
+        super.init()
+
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(self, selector: #selector(screenDidLock(_:)), name: Self.screenLockedNotification, object: nil, suspensionBehavior: .deliverImmediately)
+        center.addObserver(self, selector: #selector(screenDidUnlock(_:)), name: Self.screenUnlockedNotification, object: nil, suspensionBehavior: .deliverImmediately)
+        isScreenLocked = Self.currentSessionIsLocked
+    }
 
     func start() {
         guard isEnabled, !isRunning, AccessibilityPermission.isTrusted else { return }
+
+        // Also check the current session when starting, in case it was already locked
+        // at launch or a distributed notification was missed.
+        if Self.currentSessionIsLocked {
+            isScreenLocked = true
+            return
+        }
+        if isScreenLocked {
+            isScreenLocked = false
+            nextMovementTime = ProcessInfo.processInfo.systemUptime + idleThreshold
+        }
 
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             self?.checkIdleTime()
@@ -24,13 +48,45 @@ final class AutoLockPreventionController {
     }
 
     func stop() {
+        stopTimer()
+        nextMovementTime = 0
+    }
+
+    private func stopTimer() {
         timer?.invalidate()
         timer = nil
-        lastMovementTime = nil
+    }
+
+    @objc private func screenDidLock(_ notification: Notification) {
+        isScreenLocked = true
+        stopTimer()
+        NSLog("MouseTool 已锁屏，自动防锁屏已暂停")
+    }
+
+    @objc private func screenDidUnlock(_ notification: Notification) {
+        isScreenLocked = false
+        // Start a fresh inactivity window after unlocking.
+        nextMovementTime = ProcessInfo.processInfo.systemUptime + idleThreshold
+        start()
+    }
+
+    private static var currentSessionIsLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else {
+            return true
+        }
+        // macOS exposes this lock flag in the session dictionary without a named SDK constant.
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     private func checkIdleTime() {
         guard isEnabled, AccessibilityPermission.isTrusted else { return }
+
+        if Self.currentSessionIsLocked {
+            isScreenLocked = true
+            stopTimer()
+            return
+        }
+        guard !isScreenLocked else { return }
 
         // kCGAnyInputEventType includes keyboard, mouse and tablet activity.
         let idleTime = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEventType)
@@ -38,14 +94,15 @@ final class AutoLockPreventionController {
 
         let now = ProcessInfo.processInfo.systemUptime
         // Keep a cooldown even if macOS does not count our synthetic events as input.
-        if let lastMovementTime, now - lastMovementTime < idleThreshold { return }
+        guard now >= nextMovementTime else { return }
 
         if moveMouseAndRestore() {
-            lastMovementTime = now
+            nextMovementTime = now + idleThreshold
         }
     }
 
     private func moveMouseAndRestore() -> Bool {
+        guard !isScreenLocked, !Self.currentSessionIsLocked else { return false }
         guard let currentEvent = CGEvent(source: nil),
               let source = CGEventSource(stateID: .hidSystemState) else { return false }
         source.localEventsSuppressionInterval = 0
@@ -73,6 +130,7 @@ final class AutoLockPreventionController {
     }
 
     deinit {
+        DistributedNotificationCenter.default().removeObserver(self)
         timer?.invalidate()
     }
 }
